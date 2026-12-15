@@ -1,0 +1,100 @@
+
+name: eShopOnWeb Build Test and Deploy to AWS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ap-southeast-2
+  EB_APPLICATION_NAME: eShopOnWeb15
+  EB_ENVIRONMENT_NAME: EShopOnWeb15-env
+
+jobs:
+
+  # JOB 1: Build, Test and Publish
+  buildandtest:
+    runs-on: ubuntu-latest
+
+    steps:
+      # Checkout repository
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      # Setup .NET 8
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "8.0.x"
+
+      # Build solution
+      - name: Build with dotnet
+        run: dotnet build ./eShopOnWeb.sln --configuration Release
+
+      # Run tests
+      - name: Test with dotnet
+        run: dotnet test ./eShopOnWeb.sln --configuration Release
+
+      # Publish Web project
+      - name: Publish .NET application
+        run: |
+          dotnet publish ./src/Web/Web.csproj \
+            --configuration Release \
+            --output ./publish
+
+      # Create Elastic Beanstalk Procfile
+      - name: Create Procfile
+        run: |
+          echo "web: dotnet Web.dll" > ./publish/Procfile
+
+      # Create ZIP package
+      - name: Create deployment ZIP
+        run: |
+          cd publish
+          zip -r ../app.zip .
+          cd ..
+
+      # Upload artifact
+      - name: Upload application artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: dotnet-app
+          path: app.zip
+
+  # JOB 2: Deploy to AWS Elastic Beanstalk
+  deploy:
+    runs-on: ubuntu-latest
+    needs: buildandtest
+
+    steps:
+      # Download artifact from build job
+      - name: Download application artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: dotnet-app
+          path: .net-app
+
+      # Authenticate with AWS using OIDC
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Deploy to Elastic Beanstalk
+      - name: Deploy to AWS Elastic Beanstalk
+        uses: aws-actions/aws-elasticbeanstalk-deploy@v1
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          application-name: ${{ env.EB_APPLICATION_NAME }}
+          environment-name: ${{ env.EB_ENVIRONMENT_NAME }}
+          deployment-package-path: .net-app/app.zip
+          version-label: ${{ github.sha }}
+          wait-for-deployment: true
+          wait-for-environment-recovery: true
