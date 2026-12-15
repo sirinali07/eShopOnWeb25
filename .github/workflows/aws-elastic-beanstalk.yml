@@ -1,4 +1,3 @@
-#Deploy .NET Application to AWS Elastic Beanstalk using GitHub Actions
 
 name: eShopOnWeb Build Test and Deploy to AWS
 
@@ -24,73 +23,82 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      # Setup .NET 8
-      - name: Setup .NET
+      - name: Setup .NET 11
         uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: '11.0.x'
 
-      # Build solution
-      - name: Build with dotnet
-        run: dotnet build ./eShopOnWeb.sln --configuration Release
+      - name: Verify .NET version
+        run: dotnet --info
 
-      # Run tests
-      - name: Test with dotnet
-        run: dotnet test ./eShopOnWeb.sln --configuration Release
+      - name: Restore dependencies
+        run: dotnet restore ./eShopOnWeb.sln
 
-      # Publish Web project
-      - name: Publish .NET application
+      - name: Build solution
+        run: dotnet build ./eShopOnWeb.sln --configuration Release --no-restore
+
+      - name: Run tests
+        run: dotnet test ./eShopOnWeb.sln --configuration Release --no-build
+
+      - name: Publish Web project
         run: |
           dotnet publish ./src/Web/Web.csproj \
             --configuration Release \
+            --no-restore \
             --output ./publish
 
-      # Create Elastic Beanstalk Procfile
+      - name: Verify published application
+        run: |
+          ls -la ./publish
+          test -f ./publish/Web.dll
+
       - name: Create Procfile
         run: |
           echo "web: dotnet Web.dll" > ./publish/Procfile
 
-      # Create ZIP package
       - name: Create deployment ZIP
         run: |
           cd publish
           zip -r ../app.zip .
           cd ..
 
-      # Upload artifact
       - name: Upload application artifact
         uses: actions/upload-artifact@v5
         with:
           name: dotnet-app
           path: app.zip
 
-  # JOB 2: Deploy to AWS Elastic Beanstalk
+  # JOB 2: Deploy to AWS
   deploy:
     runs-on: ubuntu-latest
     needs: buildandtest
-    environment: 
+
+    environment:
       name: Development
 
+    permissions:
+      id-token: write
+      contents: read
+
     steps:
-      # Download artifact from build job
       - name: Download application artifact
         uses: actions/download-artifact@v6
         with:
           name: dotnet-app
           path: .net-app
 
-      # Authenticate with AWS using OIDC
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # Deploy to Elastic Beanstalk
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
       - name: Deploy to AWS Elastic Beanstalk
         uses: aws-actions/aws-elasticbeanstalk-deploy@v1
         with:
